@@ -20,7 +20,7 @@ if [ ! -d "/var/lib/mysql/mysql" ]; then
         FLUSH PRIVILEGES;
 EOF
 
-    mariadb --user=mysql --bootstrap < /tmp/init.sql
+    mariadbd --user=mysql --bootstrap < /tmp/init.sql
     rm -f /tmp/init.sql
     echo "[mariadb] Database and user created successfully."
 fi
