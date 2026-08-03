@@ -1,283 +1,121 @@
-# USER_DOC
+# User Documentation
 
-## Introduction
+This document is for anyone who wants to **use** the Inception stack —
+visit the site, log into the admin panel, or check that everything is
+running — without needing to touch Docker internals.
 
-This document explains how to use the Inception infrastructure once it has been configured. It covers the available services, how to start and stop the project, access the WordPress website and administration panel, manage credentials, and verify that the services are running correctly.
+> **Note:** the entire stack is meant to run inside a virtual machine —
+> all the commands below assume you're already inside that VM.
 
----
+## 1. What services does this stack provide?
 
-# Services Overview
+The stack is made of three containers working together to serve a single
+WordPress website over HTTPS:
 
-The infrastructure is composed of three Docker services:
+| Service   | Role                                                                 |
+|-----------|-----------------------------------------------------------------------|
+| NGINX     | The web server. It's the only entry point, reachable on port 443 (HTTPS). |
+| WordPress | The website itself (blog/CMS), running via php-fpm behind NGINX.      |
+| MariaDB   | The database that stores all WordPress content (posts, users, settings). |
 
-| Service | Description |
-|----------|-------------|
-| **NGINX** | Reverse proxy exposing the website through HTTPS (port 443). |
-| **WordPress** | PHP-FPM application serving the WordPress website. |
-| **MariaDB** | Database server used by WordPress. |
+You never talk to WordPress or MariaDB directly — everything goes
+through NGINX.
 
-Only the NGINX container is accessible from outside the Docker network.
+## 2. Starting and stopping the project
 
----
-
-# Starting the Project
-
-From the root of the repository, execute:
-
-```bash
-make
-```
-
-or
+From the project root:
 
 ```bash
-make up
+make          # build (if needed) and start all three containers
 ```
 
-This command will:
-
-- create the persistent data directories (if necessary);
-- build the Docker images;
-- start all containers in detached mode.
-
----
-
-# Stopping the Project
-
-To stop the running containers:
+To stop:
 
 ```bash
-make stop
+make stop     # stops the containers, keeps them (and your data) intact
 ```
 
-To restart them:
-
-```bash
-make start
-```
-
-To completely remove the containers:
+To stop **and remove** the containers (data in the volumes is preserved):
 
 ```bash
 make down
 ```
 
-To remove containers, volumes, unused images and persistent data:
-
-```bash
-make fclean
-```
-
-> **Warning:** `make fclean` permanently removes the stored database and WordPress files.
-
----
-
-# Accessing the Website
-
-Open your browser and navigate to:
-
-```
-https://<login>.42.fr
-```
-
-Replace `<login>` with your own 42 login.
-
-Example:
-
-```
-https://nadoho.42.fr
-```
-
-The website is only available over HTTPS.
-
----
-
-# Accessing the WordPress Administration Panel
-
-The administration interface is available at:
-
-```
-https://<login>.42.fr/wp-admin
-```
-
-Log in using the administrator account defined during the initial WordPress setup.
-
-The administrator username is configured through the `.env` file.
-
-The administrator password is stored as a Docker Secret.
-
----
-
-# Credentials
-
-This project separates public configuration from confidential information.
-
-## Environment Variables
-
-General configuration values are stored inside:
-
-```
-srcs/.env
-```
-
-Typical values include:
-
-- domain name
-- database name
-- database username
-- WordPress title
-- administrator username
-- administrator email
-- regular user information
-
----
-
-## Docker Secrets
-
-Sensitive information is stored outside the repository inside the `secrets/` directory.
-
-The project expects the following secret files:
-
-```
-secrets/
-├── db_password.txt
-├── db_root_password.txt
-├── wp_admin_password.txt
-└── wp_user_password.txt
-```
-
-These files contain:
-
-- MariaDB user password
-- MariaDB root password
-- WordPress administrator password
-- WordPress user password
-
-**Never commit these files to Git.**
-
----
-
-# Checking the Services
-
-## List running containers
+To check what's currently running:
 
 ```bash
 make ps
 ```
 
-or
+## 3. Accessing the website and the admin panel
+
+Once the stack is up, and assuming your domain is configured in
+`srcs/.env` (`DOMAIN_NAME=...`) and mapped in `/etc/hosts`, open your
+browser at:
+
+- **Website:** `https://<your-domain-name>/`
+  (e.g. `https://login.42.fr/`)
+- **Admin panel (WordPress dashboard):** `https://<your-domain-name>/wp-admin`
+
+Your browser will likely warn that the certificate isn't trusted — this
+is expected for a self-signed/local certificate used in this project;
+you can proceed past the warning.
+
+Log into the admin panel with the WordPress admin account defined via
+`WP_ADMIN_USER` in `.env` and its password (see below for where that
+lives). There is also a second, regular (non-admin) WordPress user,
+defined via `WP_USER` — as required by the subject, the administrator's
+username never contains "admin" or "administrator" (in any casing).
+
+## 4. Locating and managing credentials
+
+Nothing sensitive is stored in `.env` — it only holds non-secret
+configuration (domain name, database name, usernames, titles, emails).
+All actual **passwords** are Docker secrets, stored as plain text files
+under the `secrets/` directory at the project root (created locally,
+never committed to git):
+
+| File                        | What it's for                              |
+|-----------------------------|---------------------------------------------|
+| `db_password.txt`           | Password for the regular MariaDB user (`MYSQL_USER`) |
+| `db_root_password.txt`      | Password for the MariaDB root user           |
+| `wp_admin_password.txt`     | Password for the WordPress admin account (`WP_ADMIN_USER`) |
+| `wp_user_password.txt`      | Password for the regular WordPress user (`WP_USER`) |
+
+Inside the running containers, these are mounted read-only at
+`/run/secrets/<secret_name>` — they never appear in `docker inspect` or
+in the container's environment variables.
+
+If you ever need to check or reset a credential, edit the corresponding
+file under `secrets/` **before** starting the stack — changing it after
+the containers already exist won't retroactively change the WordPress or
+MariaDB account password (you'd need to reset it from inside WordPress
+or MariaDB, or rebuild the volumes).
+
+## 5. Checking that services are running correctly
+
+Quick health check, from the project root:
 
 ```bash
-docker compose -f srcs/docker-compose.yml ps
+make ps
 ```
 
-Expected containers:
+You should see all three containers (`mariadb`, `wordpress`, `nginx`)
+with a status of `Up`.
 
-- nginx
-- wordpress
-- mariadb
-
----
-
-## View logs
-
-To follow the logs of all services:
+To watch live logs from every service (useful if something looks wrong):
 
 ```bash
 make logs
 ```
 
-To inspect a specific container:
+To check one specific service, for example NGINX:
 
 ```bash
-docker logs nginx
-docker logs wordpress
-docker logs mariadb
+docker compose -f srcs/docker-compose.yml logs -f nginx
 ```
 
----
-
-## Check container status
-
-```bash
-docker ps
-```
-
-All three containers should have the status:
-
-```
-Up
-```
-
----
-
-# Persistent Data
-
-Project data is stored on the host machine under:
-
-```
-/home/<login>/data/
-```
-
-The directory contains:
-
-```
-mariadb/
-wordpress/
-```
-
-These folders remain available even if the containers are recreated.
-
----
-
-# Troubleshooting
-
-## Website cannot be reached
-
-Verify that:
-
-- Docker is running.
-- All containers are running (`make ps`).
-- The domain `<login>.42.fr` resolves to your local machine.
-- Port **443** is available.
-
----
-
-## WordPress cannot connect to MariaDB
-
-Verify:
-
-- MariaDB container is running.
-- Database credentials are correct.
-- Secret files exist and contain valid passwords.
-
----
-
-## Containers exit immediately
-
-Inspect their logs:
-
-```bash
-docker logs mariadb
-docker logs wordpress
-docker logs nginx
-```
-
-The logs generally provide enough information to identify configuration or startup errors.
-
----
-
-# Useful Commands
-
-| Command | Description |
-|----------|-------------|
-| `make` | Build and start the infrastructure |
-| `make up` | Build and start containers |
-| `make stop` | Stop all containers |
-| `make start` | Restart stopped containers |
-| `make down` | Remove containers |
-| `make logs` | Display container logs |
-| `make ps` | Display running containers |
-| `make clean` | Remove containers, volumes and orphan resources |
-| `make fclean` | Fully clean Docker resources and persistent data |
-```
+If the website loads at `https://<your-domain-name>/` and you can log
+into `/wp-admin` with your WordPress credentials, the stack is healthy.
+If it doesn't, see [DEV_DOC.md](./DEV_DOC.md) for troubleshooting from the
+developer side (container-level debugging, volumes, rebuilds).
